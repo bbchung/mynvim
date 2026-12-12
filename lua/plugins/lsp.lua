@@ -3,170 +3,17 @@ return {
         "neovim/nvim-lspconfig",
         dependencies = { "mason-org/mason.nvim" },
         config = function()
-            local function lsp_diagnostic(diagnostic)
-                return diagnostic.user_data and diagnostic.user_data.lsp or diagnostic
-            end
-
-            local function buffer_range(bufnr)
-                local line_count = vim.api.nvim_buf_line_count(bufnr)
-                local last_line = vim.api.nvim_buf_get_lines(bufnr, line_count - 1, line_count, false)[1] or ""
-
-                return {
-                    start = { line = 0, character = 0 },
-                    ["end"] = { line = line_count - 1, character = #last_line },
-                }
-            end
-
-            local function apply_code_action(bufnr, client, action)
-                local applied = false
-
-                if action.edit then
-                    vim.lsp.util.apply_workspace_edit(action.edit, client.offset_encoding or "utf-16")
-                    applied = true
-                end
-
-                if action.command then
-                    local command = type(action.command) == "table" and action.command or action
-                    client:exec_cmd(command, { bufnr = bufnr })
-                    applied = true
-                end
-
-                return applied
-            end
-
-            local function apply_code_actions(bufnr, actions, label)
-                local applied = 0
-                for _, item in ipairs(actions) do
-                    if apply_code_action(bufnr, item.client, item.action) then
-                        applied = applied + 1
-                    end
-                end
-
-                vim.notify(string.format("Applied %d LSP %s", applied, label), vim.log.levels.INFO)
-            end
-
-            local function is_command(action)
-                return type(action.title) == "string" and type(action.command) == "string"
-            end
-
-            local function resolve_actions(bufnr, actions, callback)
-                if #actions == 0 then
-                    callback(actions)
-                    return
-                end
-
-                local pending = #actions
-                local resolved = {}
-
-                local function done(index, item, action)
-                    if action and (action.edit or action.command) then
-                        resolved[index] = { client = item.client, action = action }
-                    end
-
-                    pending = pending - 1
-                    if pending > 0 then
-                        return
-                    end
-
-                    local compact = {}
-                    for resolved_index = 1, #actions do
-                        local resolved_item = resolved[resolved_index]
-                        if resolved_item then
-                            table.insert(compact, resolved_item)
-                        end
-                    end
-
-                    callback(compact)
-                end
-
-                for index, item in ipairs(actions) do
-                    local action = item.action
-                    if
-                        is_command(action)
-                        or (action.edit and action.command)
-                        or not item.client:supports_method("codeAction/resolve")
-                    then
-                        done(index, item, action)
-                    else
-                        item.client:request("codeAction/resolve", action, function(err, resolved_action)
-                            if err then
-                                done(index, item, action)
-                                return
-                            end
-
-                            done(index, item, resolved_action)
-                        end, bufnr)
-                    end
-                end
-            end
-
-            local function request_code_actions(bufnr, diagnostics, only, callback)
-                local params = {
-                    textDocument = vim.lsp.util.make_text_document_params(bufnr),
-                    range = buffer_range(bufnr),
-                    context = {
-                        diagnostics = diagnostics,
-                        only = only,
-                    },
-                }
-
-                vim.lsp.buf_request_all(bufnr, "textDocument/codeAction", params, callback)
-            end
-
-            local function collect_actions(results)
-                local actions = {}
-
-                for _, response in pairs(results) do
-                    local client = vim.lsp.get_client_by_id(response.context.client_id)
-                    if client then
-                        for _, action in ipairs(response.result or {}) do
-                            if
-                                not action.disabled
-                                and type(action.kind) == "string"
-                                and (action.kind == "source.fixAll" or vim.startswith(action.kind, "source.fixAll."))
-                                and (action.edit or action.command or client:supports_method("codeAction/resolve"))
-                            then
-                                table.insert(actions, { client = client, action = action })
-                            end
-                        end
-                    end
-                end
-
-                return actions
-            end
-
             local function fix_all()
-                local bufnr = vim.api.nvim_get_current_buf()
-                local diagnostics = {}
-
-                for _, diagnostic in ipairs(vim.diagnostic.get(bufnr)) do
-                    table.insert(diagnostics, lsp_diagnostic(diagnostic))
-                end
-
-                request_code_actions(bufnr, diagnostics, { "source.fixAll" }, function(fix_all_results)
-                    local actions = collect_actions(fix_all_results)
-
-                    if #actions == 0 then
-                        vim.notify("No LSP fix-all actions in current buffer", vim.log.levels.INFO)
-                        return
-                    end
-
-                    resolve_actions(bufnr, actions, function(resolved_actions)
-                        apply_code_actions(bufnr, resolved_actions, "fix-all actions")
-                    end)
-                end)
+                require("config.lsp-fix-all")()
             end
 
             vim.keymap.set({ "n", "v" }, "<leader>x", function()
                 local line = vim.api.nvim_win_get_cursor(0)[1] - 1
-                local diagnostics = vim.tbl_map(lsp_diagnostic, vim.diagnostic.get(0, { lnum = line }))
-
+                local diagnostics = vim.diagnostic.get(0, { lnum = line })
                 vim.lsp.buf.code_action({
                     context = {
-                        diagnostics = diagnostics,
-                        only = {
-                            "quickfix",
-                        },
+                        diagnostics = vim.lsp.diagnostic.from(diagnostics),
+                        only = { "quickfix" },
                     },
                     apply = true,
                 })
@@ -183,22 +30,17 @@ return {
             vim.keymap.set("n", "<leader>a", vim.lsp.buf.code_action, { desc = "LSP: Code Action", silent = true })
             vim.keymap.set("n", "<Leader>k", function()
                 vim.lsp.buf.format({ async = true })
-            end, { noremap = true, silent = true })
+            end, { silent = true })
             vim.keymap.set("x", "<Leader>k", function()
-                vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, false, true), "n", false)
-                local start_pos = vim.api.nvim_buf_get_mark(0, "<")
-                local end_pos = vim.api.nvim_buf_get_mark(0, ">")
-                local start_line, start_col = start_pos[1] - 1, start_pos[2]
-                local end_line, end_col = end_pos[1] - 1, end_pos[2]
-
-                vim.lsp.buf.format({
-                    range = {
-                        ["start"] = { start_line, start_col },
-                        ["end"] = { end_line, end_col + 1 },
-                    },
-                })
-                vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<Esc>", true, true, true), "n", false)
-            end, { noremap = true, silent = true })
+                -- Leave Visual mode synchronously so the marks describe this selection.
+                vim.cmd.normal({ "\27", bang = true })
+                local first = vim.api.nvim_buf_get_mark(0, "<")
+                local last = vim.api.nvim_buf_get_mark(0, ">")
+                if vim.fn.visualmode() == "V" then
+                    last[2] = -1
+                end
+                vim.lsp.buf.format({ range = { start = first, ["end"] = last } })
+            end, { silent = true })
 
             vim.lsp.config("clangd", {
                 cmd = {
