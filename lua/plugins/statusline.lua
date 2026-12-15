@@ -7,6 +7,29 @@ local function setup()
     local lualine = require("lualine")
     local signs = vim.diagnostic.config().signs.text
     local severity = vim.diagnostic.severity
+    local counts = {}
+
+    vim.api.nvim_create_autocmd({ "DiagnosticChanged", "BufWipeout" }, {
+        callback = function(args)
+            counts[args.buf] = nil
+        end,
+    })
+
+    local function diagnostic_counts()
+        local buf = vim.api.nvim_get_current_buf()
+        if not counts[buf] then
+            -- DiagnosticChanged only reports one namespace, but the statusline shows all of them.
+            local total = vim.diagnostic.count(buf)
+            counts[buf] = {
+                error = total[severity.ERROR],
+                warn = total[severity.WARN],
+                info = total[severity.INFO],
+                hint = total[severity.HINT],
+            }
+        end
+        return counts[buf]
+    end
+
     lualine.setup({
         options = {
             icons_enabled = false,
@@ -34,7 +57,7 @@ local function setup()
                 "diff",
                 {
                     "diagnostics",
-                    sources = { "nvim_diagnostic" },
+                    sources = { diagnostic_counts },
                     symbols = {
                         error = signs[severity.ERROR] .. " ",
                         warn = signs[severity.WARN] .. " ",
