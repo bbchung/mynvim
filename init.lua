@@ -36,7 +36,7 @@ vim.diagnostic.config({
             [vim.diagnostic.severity.HINT] = "",
         },
     },
-    virtual_text = { current_line = true },
+    virtual_text = false, -- tiny-inline-diagnostic renders inline messages on LspAttach.
     severity_sort = true,
 })
 

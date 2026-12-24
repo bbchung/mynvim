@@ -5,13 +5,16 @@ return {
         lazy = false,
         build = ":TSUpdate",
         config = function()
+            -- Nvim 0.13+ can call Lua directly instead of evaluating Vimscript for each line.
+            local lua_expr = vim.fn.has("nvim-0.13") == 1
             vim.api.nvim_create_autocmd("FileType", {
                 pattern = { "bash", "toml", "json", "yaml", "python", "lua", "r", "c", "cpp", "cmake" },
                 callback = function()
                     vim.treesitter.start()
+                    vim.wo.foldexpr = lua_expr and vim.treesitter.foldexpr or "v:lua.vim.treesitter.foldexpr()"
                     vim.wo.foldmethod = "expr"
-                    vim.wo.foldexpr = "v:lua.vim.treesitter.foldexpr()"
-                    vim.bo.indentexpr = "v:lua.require'nvim-treesitter'.indentexpr()"
+                    vim.bo.indentexpr = lua_expr and require("nvim-treesitter").indentexpr
+                        or "v:lua.require'nvim-treesitter'.indentexpr()"
                 end,
             })
         end,

@@ -29,7 +29,6 @@ return {
 	},
 	{
 		"hat0uma/csvview.nvim",
-		ft = { "csv", "tsv" },
 		opts = {
 			parser = { comments = { "#", "//" } },
 			view = {
@@ -48,12 +47,12 @@ return {
 			},
 		},
 		cmd = { "CsvViewEnable", "CsvViewDisable", "CsvViewToggle" },
-		config = function(_, opts)
-			require("csvview").setup(opts)
+		init = function()
+			-- Load on demand without replaying FileType for the first table.
 			vim.api.nvim_create_autocmd("FileType", {
 				pattern = { "csv", "tsv" },
-				callback = function()
-					vim.cmd("CsvViewEnable")
+				callback = function(args)
+					require("csvview").enable(args.buf)
 				end,
 			})
 		end,
